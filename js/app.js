@@ -149,10 +149,10 @@
     var lines = o.series.map(function (s, si) {
       var d = '', pts = '';
       s.values.forEach(function (v, i) { if (v === null || isNaN(v)) return; d += (d ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); });
-      if (n <= 24) s.values.forEach(function (v, i) { if (v !== null && !isNaN(v)) pts += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="3" class="s' + (s.cls || si) + '"/>'; });
-      return '<path d="' + d + '" class="ln s' + (s.cls || si) + (s.dash ? ' dash' : '') + '"/>' + pts;
+      if (n <= 24) s.values.forEach(function (v, i) { if (v !== null && !isNaN(v)) pts += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="3" class="s' + (s.cls !== undefined ? s.cls : si) + '"/>'; });
+      return '<path d="' + d + '" class="ln s' + (s.cls !== undefined ? s.cls : si) + (s.dash ? ' dash' : '') + '"/>' + pts;
     }).join('');
-    var legend = '<div class="legend">' + o.series.map(function (s, si) { return '<span><i class="s' + (s.cls || si) + (s.dash ? ' dash' : '') + '"></i>' + A.esc(s.name) + '</span>'; }).join('') + '</div>';
+    var legend = '<div class="legend">' + o.series.map(function (s, si) { return '<span><i class="s' + (s.cls !== undefined ? s.cls : si) + (s.dash ? ' dash' : '') + '"></i>' + A.esc(s.name) + '</span>'; }).join('') + '</div>';
     return '<figure class="chart">' + legend + '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + A.esc(o.title || 'Chart') + '">' + g + lines + '</svg></figure>';
   };
   function niceStep(raw) { var p = Math.pow(10, Math.floor(Math.log10(raw || 1))), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }

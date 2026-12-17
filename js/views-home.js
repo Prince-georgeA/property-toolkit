@@ -6,14 +6,14 @@
   A.routes.home = function () {
     var b = C.buyRent(A.S.buyRent), cur = A.S.buyRent.currency;
     var today = A.today(), pf = C.portfolio(A.S, today, A.T), t = pf.totals;
-    return '<section class="hero"><h1>Property toolkit</h1><p>Two calculators from your spreadsheets, rebuilt as an app. Everything you type is saved in this browser only.</p></section>' +
+    return '<section class="hero"><h1>Property toolkit</h1><p>Two calculators from your spreadsheets, rebuilt as an app. Everything you type is saved as you go.</p></section>' +
       '<div class="tiles">' +
       '<a class="tile" href="#/buy-rent"><span class="tile-ico">⚖️</span><h2>Buy or rent?</h2><p>Compare buying a home with renting and investing the difference.</p>' +
       '<div class="tile-res"><span class="badge ' + (b.decision === 'BUY' ? 'good' : 'info') + '">' + (b.decision === 'BUY' ? 'Buy' : 'Rent') + ' comes out ahead</span> <small>with your current inputs over ' + b.years + ' years</small></div></a>' +
       '<a class="tile" href="#/inv/start"><span class="tile-ico">🏘️</span><h2>Property investment tracker</h2><p>Score markets, analyse deals, track your portfolio, loans, cashflow and tax (Australia).</p>' +
       '<div class="tile-res"><small>' + t.n + ' propert' + (t.n === 1 ? 'y' : 'ies') + ' · equity ' + A.short(t.equity) + ' · after tax ' + A.money(t.cfatM) + '/month</small></div></a>' +
       '</div>' +
-      '<div class="note"><b>Your data stays with you.</b> Nothing is sent anywhere. To use the same figures on another device, choose <i>Your data → Download a backup</i>, then <i>Restore a backup</i> on the other device.</div>';
+      '<div class="note"><b>Your figures follow you.</b> They save in this browser straight away. <a href="#/account">Sign in to save online</a> and they’ll be there on your phone and other computers too, visible only to you.</div>';
   };
 
   A.routes['buy-rent'] = function () {
