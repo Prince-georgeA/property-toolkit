@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Property toolkit</title>
+<meta name="claude:search" content="A property toolkit with a buy-or-rent calculator and an Australian property investment tracker. You enter figures into labelled boxes and see verdicts, charts and tables update live, with deal analysis, due diligence checklists, portfolio, finance, tax and stamp duty pages. Clean teal and gold finance dashboard look.">
+<meta name="description" content="Buy-or-rent calculator and an Australian property investment tracker. Everything you enter stays in your browser.">
+<meta name="theme-color" content="#0f3d3e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f3d3e'/%3E%3Cpath d='M14 33 32 17l18 16v15a3 3 0 0 1-3 3H38V38H26v13h-9a3 3 0 0 1-3-3Z' fill='%23f4c86a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span><span>Property toolkit</span></a>
+  <nav class="main-nav" aria-label="Tools">
+    <a href="#/buy-rent" data-nav="buy-rent">Buy or rent</a>
+    <a href="#/inv/start" data-nav="inv">Investment tracker</a>
+  </nav>
+  <button id="cloudPill" class="pill" data-act="cloudPage" hidden></button>
+  <div class="menu-wrap">
+    <button class="btn ghost" data-act="menu" aria-haspopup="true">Your data ▾</button>
+    <div class="menu" id="dataMenu" role="menu">
+      <p>Saved in this browser. Sign in to also keep it online in your own database.</p>
+      <button data-act="cloudPage">☁︎ Save online / sign in</button>
+      <hr>
+      <button data-act="exportData">⬇︎ Download a backup</button>
+      <button data-act="importData">⬆︎ Restore a backup</button>
+      <hr>
+      <button data-act="clearSample">Clear the sample data</button>
+      <button data-act="loadSample">Load the sample data</button>
+      <button data-act="resetAll" class="danger">Erase everything</button>
+    </div>
+  </div>
+</header>
+<main id="main"><noscript>This app needs JavaScript turned on.</noscript></main>
+<footer class="foot">Planning estimates only — not financial, tax or legal advice. Rates checked 29 Nov 2026.</footer>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<div id="askBox" class="ask" role="dialog" aria-modal="true"><div class="ask-card"><p></p><div class="rowbtns"><button class="btn" data-cancel>Cancel</button><button class="btn primary" data-ok>OK</button></div></div></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+<script src="js/tables.js"></script>
+<script src="js/defaults.js"></script>
+<script src="js/calc.js"></script>
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+<script src="js/cloud.js"></script>
+<script src="js/views-home.js"></script>
+<script src="js/views-inv.js"></script>
+</body>
+</html>
