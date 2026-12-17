@@ -48,7 +48,7 @@
   };
 
   PW.defaultBuyRent = function () {
-    return { currency: '₹', period: 20, rent: 15000, hra: 0.2, rentInc: 0.10, invReturn: 0.12,
+    return { currency: '$', period: 20, rent: 15000, hra: 0.2, rentInc: 0.10, invReturn: 0.12,
       price: 5000000, regPct: 0.05, downPct: 0.25, rate: 0.10, term: 20, taxBracket: 0.2,
       maintPct: 0.005, maintInc: 0.05, growth: 0.08, yieldPct: 0.03 };
   };
@@ -68,7 +68,7 @@
     var deals = []; for (var i = 0; i < 5; i++) deals.push(blankDeal());
     var dd = []; for (var j = 0; j < 5; j++) dd.push({ status: {}, notes: {} });
     return {
-      version: 1, sample: false,
+      version: 2, sample: false,
       buyRent: PW.defaultBuyRent(),
       settings: PW.defaultSettings(),
       markets: [], scores: [], deals: deals,

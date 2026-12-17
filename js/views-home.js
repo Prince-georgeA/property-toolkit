@@ -17,7 +17,7 @@
   };
 
   A.routes['buy-rent'] = function () {
-    var B = A.S.buyRent, cur = B.currency || '₹', b = C.buyRent(B);
+    var B = A.S.buyRent, cur = B.currency || '$', b = C.buyRent(B);
     var m = function (v) { return A.money(v, { cur: cur }); }, sh = function (v) { return A.short(v, cur); };
     var diff = Math.abs(b.rentBenefit - b.buyBenefit), win = b.decision;
     var by = [], rentS = [], buyS = [], labels = [];
@@ -41,7 +41,7 @@
       '<div class="card"><h3>If you stopped after a given number of years</h3>' + A.lineChart({ labels: labels, series: [{ name: 'Renting + investing', values: rentS, cls: 1 }, { name: 'Buying', values: buyS, cls: 0 }], fmt: sh, title: 'Net benefit by years' }) + '<p class="muted small">Each point runs the whole calculation again for that many years.</p></div>' +
       '<div class="grid2 forms">' +
       '<div class="card"><h3>Basics</h3><div class="fields">' +
-      f('Currency', 'buyRent.currency', { kind: 'select', options: [{ v: '₹', l: '₹ Indian rupee' }, { v: '$', l: '$ Dollar' }, { v: '£', l: '£ Pound' }, { v: '€', l: '€ Euro' }] }) +
+      f('Currency', 'buyRent.currency', { kind: 'select', options: [{ v: '$', l: '$ Dollar' }, { v: '₹', l: '₹ Indian rupee' }, { v: '£', l: '£ Pound' }, { v: '€', l: '€ Euro' }] }) +
       f('How many years to compare', 'buyRent.period', { kind: 'num', suffix: 'years' }) + '</div></div>' +
       '<div class="card"><h3>Renting</h3><div class="fields">' +
       cf('rent', 'Monthly rent') + f('HRA tax benefit', 'buyRent.hra', { kind: 'pct', help: 'India’s house rent allowance saving. Set to 0% if it doesn’t apply to you.' }) +

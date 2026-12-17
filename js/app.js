@@ -12,10 +12,19 @@
     Object.keys(saved).forEach(function (k) { base[k] = k in base ? merge(base[k], saved[k]) : saved[k]; });
     return base;
   }
+  // Older saves (version 1) used rupees by default; move them to dollars once.
+  function upgrade(d) {
+    if (d && typeof d === 'object' && !(d.version >= 2)) {
+      if (d.buyRent && d.buyRent.currency === '₹') d.buyRent.currency = '$';
+      d.version = 2;
+    }
+    return d;
+  }
+  A.upgrade = upgrade;
   A.load = function () {
     var raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { }
-    if (raw) { try { return merge(PW.blankState(), JSON.parse(raw)); } catch (e) { } }
+    if (raw) { try { return merge(PW.blankState(), upgrade(JSON.parse(raw))); } catch (e) { } }
     return PW.sampleState();
   };
   var saveTimer = null;
@@ -27,7 +36,7 @@
   };
   A.merge = merge;
   A.KEY = KEY;
-  A.replaceState = function (d) { A.S = merge(PW.blankState(), d); try { localStorage.setItem(KEY, JSON.stringify(A.S)); } catch (e) { } };
+  A.replaceState = function (d) { A.S = merge(PW.blankState(), upgrade(d)); try { localStorage.setItem(KEY, JSON.stringify(A.S)); } catch (e) { } };
   A.S = A.load();
   A.T = PW.SRC;
   A.today = function () { return C.todayUTC(); };
@@ -255,7 +264,7 @@
       var f = e.target.files[0]; if (!f) return;
       var rd = new FileReader();
       rd.onload = function () {
-        try { var d = JSON.parse(rd.result); if (!d || !d.settings) throw new Error('x'); A.S = merge(PW.blankState(), d); A.save(); A.render(); A.flash('Backup restored'); }
+        try { var d = JSON.parse(rd.result); if (!d || !d.settings) throw new Error('x'); A.S = merge(PW.blankState(), upgrade(d)); A.save(); A.render(); A.flash('Backup restored'); }
         catch (err) { A.flash('That file is not a Property Toolkit backup'); }
         e.target.value = '';
       };
