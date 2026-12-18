@@ -40,7 +40,7 @@
       solicitor: 2200, buildingPest: 750, strataReport: 400, loanFee: 600, valuation: 600, titleIns: 300, depSched: 700, otherPurchase: 500,
       constructionShare: 0.70, plantPct: 0.01,
       living: 4500, otherDebts: 600, cardLimits: 10000, serviceBuffer: 0.03, rentShare: 0.80, dtiLimit: 6, otherSavings: 20000,
-      growthCons: 0.04, growthMod: 0.06, rentGrowth: 0.035, costInflation: 0.03, sellingCosts: 0.025, altReturn: 0.05,
+      growthCons: 0.04, growthMod: 0.06, rentGrowth: 0.035, costInflation: 0.03, cpi: 0.025, sellingCosts: 0.025, altReturn: 0.05,
       minGross: 0.045, minNet: 0.03, maxLvr: 0.80, minCoverage: 0.5,
       warnDays: 90,
       landShare: { House: 0.5, Townhouse: 0.3, Unit: 0.15, Duplex: 0.45, Villa: 0.35 }
@@ -48,13 +48,14 @@
   };
 
   PW.defaultBuyRent = function () {
-    return { currency: '$', period: 20, rent: 15000, hra: 0.2, rentInc: 0.10, invReturn: 0.12,
-      price: 5000000, regPct: 0.05, downPct: 0.25, rate: 0.10, term: 20, taxBracket: 0.2,
-      maintPct: 0.005, maintInc: 0.05, growth: 0.08, yieldPct: 0.03 };
+    return { state: 'NSW', buyer: 'first', newHome: false, scheme: false, period: 10,
+      price: 870000, depositPct: 0.20, duty: null, lmi: null, buyCosts: 3500, grant: 0, rate: 0.065, term: 30,
+      council: 2000, water: 900, insurance: 2000, strata: 0, maintPct: 0.01, costInc: 0.03, growth: 0.04, sellPct: 0.025,
+      rent: 665, rentInc: 0.035, invReturn: 0.05 };
   };
 
   function blankDeal() {
-    return { address: '', state: '', type: 'House', built: '', beds: '', entity: 'Owner A', jointShare: null, market: '', price: null,
+    return { address: '', state: '', type: 'House', built: '', beds: '', entity: 'Owner A', jointShare: null, contractDate: '', newBuild: false, market: '', price: null,
       sd: null, solicitor: null, bp: null, strata: null, loanFee: null, valuation: null, title: null, depSched: null, lmi: 0, repairs: 0, other: null,
       lvr: null, rate: null, loanType: 'IO', ioYears: null, term: null,
       rentMain: null, rentGranny: 0, rentOther: 0, vacancy: null, pmPct: null, landValue: null, existingLand: null,
@@ -68,7 +69,7 @@
     var deals = []; for (var i = 0; i < 5; i++) deals.push(blankDeal());
     var dd = []; for (var j = 0; j < 5; j++) dd.push({ status: {}, notes: {} });
     return {
-      version: 2, sample: false,
+      version: 3, sample: false,
       buyRent: PW.defaultBuyRent(),
       settings: PW.defaultSettings(),
       markets: [], scores: [], deals: deals,

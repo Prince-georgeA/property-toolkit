@@ -4,11 +4,11 @@
   var f = A.field, esc = A.esc;
 
   A.routes.home = function () {
-    var b = C.buyRent(A.S.buyRent), cur = A.S.buyRent.currency;
+    var b = C.buyRent(A.S.buyRent, A.T);
     var today = A.today(), pf = C.portfolio(A.S, today, A.T), t = pf.totals;
     return '<section class="hero"><h1>Property toolkit</h1><p>Two calculators from your spreadsheets, rebuilt as an app. Everything you type is saved as you go.</p></section>' +
       '<div class="tiles">' +
-      '<a class="tile" href="#/buy-rent"><span class="tile-ico">⚖️</span><h2>Buy or rent?</h2><p>Compare buying a home with renting and investing the difference.</p>' +
+      '<a class="tile" href="#/buy-rent"><span class="tile-ico">⚖️</span><h2>Buy or rent?</h2><p>Compare buying a home in Australia with renting and investing the difference.</p>' +
       '<div class="tile-res"><span class="badge ' + (b.decision === 'BUY' ? 'good' : 'info') + '">' + (b.decision === 'BUY' ? 'Buy' : 'Rent') + ' comes out ahead</span> <small>with your current inputs over ' + b.years + ' years</small></div></a>' +
       '<a class="tile" href="#/inv/start"><span class="tile-ico">🏘️</span><h2>Property investment tracker</h2><p>Score markets, analyse deals, track your portfolio, loans, cashflow and tax (Australia).</p>' +
       '<div class="tile-res"><small>' + t.n + ' propert' + (t.n === 1 ? 'y' : 'ies') + ' · equity ' + A.short(t.equity) + ' · after tax ' + A.money(t.cfatM) + '/month</small></div></a>' +
@@ -17,50 +17,38 @@
   };
 
   A.routes['buy-rent'] = function () {
-    var B = A.S.buyRent, cur = B.currency || '$', b = C.buyRent(B);
-    var m = function (v) { return A.money(v, { cur: cur }); }, sh = function (v) { return A.short(v, cur); };
-    var diff = Math.abs(b.rentBenefit - b.buyBenefit), win = b.decision;
-    var by = [], rentS = [], buyS = [], labels = [];
-    for (var n = 1; n <= b.years; n++) { var x = n === b.years ? b : C.buyRent(B, n); labels.push(String(n)); rentS.push(x.rentBenefit); buyS.push(x.buyBenefit); }
-    var cross = null; for (var i = 0; i < rentS.length; i++) if (buyS[i] >= rentS[i]) { cross = i + 1; break; }
-    var cf = function (k, label, o) { o = o || {}; o.cur = cur; return f(label, 'buyRent.' + k, o); };
-    var yearly = [];
-    for (var y = 0; y < b.years; y++) {
-      var r = b.table[y * 12 + 11];
-      yearly.push('<tr><td>' + (y + 1) + '</td><td>' + m(r.rent) + '</td><td>' + m(r.cumRent) + '</td><td>' + m(r.emi) + '</td><td>' + m(r.cumInt) + '</td><td>' + m(r.maint) + '</td><td>' + m(r.cumMaint) + '</td><td>' + m(r.save) + '</td><td>' + m(r.cumFV) + '</td></tr>');
-    }
-    return '<div class="pagehead"><h1>Buy or rent?</h1><p>Should you buy a home, or rent and invest what you would have put into it? Change any white box; results update as you type.</p></div>' +
-      '<div class="verdict ' + (win === 'BUY' ? 'good' : 'info') + '"><div><small>Over ' + b.years + ' years, you should</small><strong>' + (win === 'BUY' ? 'BUY' : 'RENT') + '</strong></div><p>' + (win === 'BUY' ? 'Buying' : 'Renting and investing') + ' comes out ahead by <b>' + m(diff) + '</b> (' + sh(diff) + ').' +
-      (cross ? ' Buying starts to win if you stay <b>' + cross + '+ years</b>.' : ' Within this period, renting stays ahead every year.') + '</p></div>' +
+    var B = A.S.buyRent, b = C.buyRent(B, A.T), m = function (v) { return A.money(Math.round(v)); }, sh = function (v) { return A.short(v); }, P = A.pct;
+    var win = b.decision === 'BUY', gap = Math.abs(b.diff), close = gap < 0.03 * C.num(B.price), end = b.end, first = B.buyer === 'first', yrs = b.years + ' year' + (b.years === 1 ? '' : 's');
+    var q = function (k, label, o) { return f(label, 'buyRent.' + k, o); }, labels = b.rows.map(function (r) { return String(r.y); });
+    var note = { NSW: first ? 'No duty to $800,000, then a sliding concession to $1 million (estimated).' : '', VIC: first ? 'No duty to $600,000, then a sliding concession to $750,000.' : 'Homes under $550,000 may pay a little less.', QLD: first ? 'New homes: no duty. Established: none to $700,000, part to $800,000. Citizens and permanent residents only.' : 'Home concession included. Citizens and permanent residents only.',
+      WA: first ? 'No duty to $600,000, then a lower rate to $800,000.' : '', SA: first ? 'No duty on new homes only. Established homes pay full duty.' : '', TAS: first ? 'The first-home exemption ended on 30 June 2026.' : '', ACT: first ? 'No duty for eligible first-home buyers.' : 'This is the investor rate. Owner-occupiers pay less, so enter your figure.', NT: 'Check Territory grants for new homes.' }[B.state] || '';
+    var table = b.rows.map(function (r) { return '<tr><td>' + r.y + '</td><td>' + m(r.rentM) + '</td><td>' + m(r.ownM) + '</td><td>' + m(r.value) + '</td><td>' + m(r.loan) + '</td><td>' + m(r.buy) + '</td><td>' + m(r.rent) + '</td><td class="' + A.sign(r.buy - r.rent) + '">' + m(r.buy - r.rent) + '</td></tr>'; }).join('');
+    return '<div class="pagehead"><h1>Buy or rent?</h1><p>Two people spend the same cash every month. One buys; the other rents and invests the difference. Who has more at the end?</p></div>' +
+      '<div class="verdict ' + (close ? 'warn' : win ? 'good' : 'info') + '"><div><small>After ' + yrs + '</small><strong>' + (close ? 'CLOSE CALL' : win ? 'BUY' : 'RENT') + '</strong></div><p>' + (win ? 'Buying' : 'Renting and investing') + ' leaves you <b>' + m(gap) + '</b> better off.' + (b.from && b.from > 1 ? ' Buying pulls ahead from <b>year ' + b.from + '</b>.' : !win ? ' Renting is ahead at the end of this period.' : '') +
+      (b.tie !== null ? ' The two tie if home values grow <b>' + P(b.tie) + '</b> a year; you’ve assumed ' + P(C.num(B.growth)) + '.' : '') + '</p></div>' +
       '<div class="grid2">' +
-      '<div class="card result-card"><h3>🏠 Renting</h3>' + A.stat('Net benefit of renting', m(b.rentBenefit), { cls: A.sign(b.rentBenefit) }) +
-      '<dl class="kv"><dt>Total rent paid</dt><dd class="neg">−' + m(b.totalRent) + '</dd><dt>Upfront amount invested, grown</dt><dd class="pos">+' + m(b.fvUpfront) + '</dd><dt>Monthly savings invested, grown</dt><dd class="pos">+' + m(b.fvMonthly) + '</dd></dl></div>' +
-      '<div class="card result-card"><h3>🔑 Buying</h3>' + A.stat('Net benefit of buying', m(b.buyBenefit), { cls: A.sign(b.buyBenefit) }) +
-      '<dl class="kv"><dt>Value of the property after ' + b.years + ' years</dt><dd class="pos">+' + m(b.propValue) + '</dd><dt>Price + registration</dt><dd class="neg">−' + m(B.price + b.regAmt) + '</dd><dt>Interest (after tax)</dt><dd class="neg">−' + m(b.totalInterest) + '</dd><dt>Maintenance</dt><dd class="neg">−' + m(b.totalMaint) + '</dd></dl></div>' +
+      '<div class="card result-card"><h3>🔑 Buying</h3>' + A.stat('What you’d have', m(b.buy), { cls: A.sign(b.buy) }) +
+      '<dl class="kv"><dt>Home value after ' + yrs + '</dt><dd class="pos">' + m(end.value) + '</dd><dt>Loan still owing</dt><dd class="neg">−' + m(end.loan) + '</dd><dt>Selling costs</dt><dd class="neg">−' + m(end.sell) + '</dd>' + (end.buyerInv > 0.5 ? '<dt>Savings invested when owning cost less than rent</dt><dd class="pos">' + m(end.buyerInv) + '</dd>' : '') + '</dl></div>' +
+      '<div class="card result-card"><h3>🏠 Renting</h3>' + A.stat('What you’d have', m(b.rent), { cls: A.sign(b.rent) }) +
+      '<dl class="kv"><dt>Invested at the start instead of buying</dt><dd>' + m(Math.max(0, b.upfront)) + '</dd><dt>Plus the monthly difference, with returns</dt><dd class="pos">' + m(b.rent - Math.max(0, b.upfront)) + '</dd><dt>Rent paid along the way</dt><dd>' + m(b.totals.rent) + '</dd></dl></div>' +
       '</div>' +
-      '<div class="card"><h3>If you stopped after a given number of years</h3>' + A.lineChart({ labels: labels, series: [{ name: 'Renting + investing', values: rentS, cls: 1 }, { name: 'Buying', values: buyS, cls: 0 }], fmt: sh, title: 'Net benefit by years' }) + '<p class="muted small">Each point runs the whole calculation again for that many years.</p></div>' +
+      '<div class="stats">' + A.stat('Cash needed to buy', m(b.upfront)) + A.stat('Owning, per month now', m(b.ownM), { sub: 'Repayment ' + m(b.repay) + ' + running costs ' + m(b.runningM) }) + A.stat('Renting, per month now', m(b.rentM)) + A.stat('Rent as a share of price', P(b.grossYield, 2), { sub: 'National average 3.99% (Cotality, Nov 2026)' }) + '</div>' +
+      '<div class="card"><h3>What you’d have, year by year</h3>' + A.lineChart({ labels: labels, series: [{ name: 'Buying', values: b.rows.map(function (r) { return r.buy; }), cls: 0 }, { name: 'Renting + investing', values: b.rows.map(function (r) { return r.rent; }), cls: 1 }], fmt: sh, title: 'Wealth by year' }) + '</div>' +
       '<div class="grid2 forms">' +
-      '<div class="card"><h3>Basics</h3><div class="fields">' +
-      f('Currency', 'buyRent.currency', { kind: 'select', options: [{ v: '$', l: '$ Dollar' }, { v: '₹', l: '₹ Indian rupee' }, { v: '£', l: '£ Pound' }, { v: '€', l: '€ Euro' }] }) +
-      f('How many years to compare', 'buyRent.period', { kind: 'num', suffix: 'years' }) + '</div></div>' +
-      '<div class="card"><h3>Renting</h3><div class="fields">' +
-      cf('rent', 'Monthly rent') + f('HRA tax benefit', 'buyRent.hra', { kind: 'pct', help: 'India’s house rent allowance saving. Set to 0% if it doesn’t apply to you.' }) +
-      A.out('Effective monthly rent', m(b.effRent)) + A.out('Yearly rent you’ll pay', m(b.yearlyRent)) +
-      f('Rent increase each year', 'buyRent.rentInc', { kind: 'pct' }) + f('Return you can earn investing', 'buyRent.invReturn', { kind: 'pct', help: 'Applied to the upfront amount and to the monthly difference between the EMI and your rent.' }) +
-      A.out('Upfront amount you could invest', m(b.upfront)) + A.out('Extra you could invest monthly (first year)', m(Math.max(0, b.effEmi - b.effRent))) + '</div></div>' +
-      '<div class="card"><h3>Buying</h3><div class="fields">' +
-      cf('price', 'Cost of the property') + f('Registration', 'buyRent.regPct', { kind: 'pct' }) + A.out('Registration amount', m(b.regAmt)) +
-      f('Down payment', 'buyRent.downPct', { kind: 'pct' }) + A.out('Down payment amount', m(b.downAmt)) + A.out('Loan amount', m(b.loan)) +
-      f('Interest rate on the loan', 'buyRent.rate', { kind: 'pct' }) + f('Loan length', 'buyRent.term', { kind: 'num', suffix: 'years' }) +
-      A.out('EMI per month', m(b.emi)) + f('Your tax bracket', 'buyRent.taxBracket', { kind: 'pct', help: 'Simple assumption: interest is cut by your tax rate.' }) +
-      A.out('Effective interest rate', A.pct(b.effRate)) + A.out('Effective EMI per month', m(b.effEmi)) + '</div></div>' +
-      '<div class="card"><h3>Upkeep and growth</h3><div class="fields">' +
-      f('Maintenance per year', 'buyRent.maintPct', { kind: 'pct', help: '% of the property cost. Usually about 0.5%.' }) + A.out('Maintenance per month (first year)', m(b.maintM)) +
-      f('Maintenance increase each year', 'buyRent.maintInc', { kind: 'pct' }) + f('Property value growth each year', 'buyRent.growth', { kind: 'pct' }) + '</div></div>' +
+      '<div class="card"><h3>The home</h3><div class="fields">' +
+      q('price', 'Home price') + q('state', 'State', { kind: 'select', options: PW.STATES }) + q('buyer', 'Buyer', { kind: 'select', options: [{ v: 'first', l: 'First-home buyer' }, { v: 'home', l: 'Owned a home before' }] }) + q('newHome', 'Newly built home?', { kind: 'yesno' }) +
+      q('period', 'How long you’d stay', { kind: 'num', suffix: 'years' }) + q('growth', 'Home value growth a year', { kind: 'pct', help: 'Values can fall for years. Try 0–2% as well.' }) + '</div></div>' +
+      '<div class="card"><h3>Cash up front</h3><div class="fields">' +
+      q('depositPct', 'Deposit', { kind: 'pct', help: m(b.deposit) }) + q('duty', 'Stamp duty', { def: Math.round(b.dutyAuto), help: note }) + q('buyCosts', 'Conveyancing, inspections and fees') + q('grant', 'First-home grant', { help: 'Usually new homes only. Enter it if you qualify.' }) + '</div></div>' +
+      '<div class="card"><h3>The loan</h3><div class="fields">' +
+      q('rate', 'Interest rate', { kind: 'pct', help: 'Interest on your own home isn’t tax-deductible.' }) + q('term', 'Loan length', { kind: 'num', suffix: 'years' }) + (first ? q('scheme', 'Using the 5% Deposit Scheme?', { kind: 'yesno', help: 'No LMI if you’re accepted. Check the price cap for your area.' }) : '') +
+      q('lmi', 'Lenders mortgage insurance', { def: Math.round(b.lmiAuto), help: 'Added to the loan when the deposit is under 20%. Rough estimate: get a lender’s quote.' }) + A.out('Loan', m(b.loan)) + A.out('Repayment per month', m(b.repay)) + '</div></div>' +
+      '<div class="card"><h3>Costs of owning (a year)</h3><div class="fields">' +
+      q('council', 'Council rates') + q('water', 'Water and sewer service charges') + q('insurance', 'Home insurance') + q('strata', 'Strata levies', { help: 'Units and most townhouses. Often covers building insurance.' }) + q('maintPct', 'Maintenance (% of price)', { kind: 'pct' }) + q('costInc', 'Cost increase a year', { kind: 'pct' }) + q('sellPct', 'Selling costs (% of sale price)', { kind: 'pct', help: 'Set to 0% if you’d never sell.' }) + '</div></div>' +
+      '<div class="card"><h3>Renting instead</h3><div class="fields">' +
+      q('rent', 'Weekly rent for a similar home') + q('rentInc', 'Rent increase a year', { kind: 'pct' }) + q('invReturn', 'Investment return a year, after tax and fees', { kind: 'pct', help: 'Be realistic: investment returns are taxed, but your own home’s growth usually isn’t.' }) + '</div></div>' +
       '</div>' +
-      '<div class="card"><h3>Rental yield check</h3><p>Rental yield is a year’s rent as a share of what the home is worth. With yearly rent of <b>' + m(B.rent * 12) + '</b> and a rental yield of</p><div class="fields one">' + f('Rental yield', 'buyRent.yieldPct', { kind: 'pct' }) + '</div><p>that rent would let you live in a home worth about <b class="big">' + m(b.affordable) + '</b>. ' +
-      (b.affordable < B.price ? 'That’s less than the ' + m(B.price) + ' home you’re thinking of buying, so renting gets you more home for the money.' : 'That’s at least the price of the home you’re thinking of buying.') + '</p></div>' +
-      A.section('br-table', 'Year-by-year workings', '<div class="tablewrap" data-scroll="br"><table class="tbl"><thead><tr><th>Year</th><th>Monthly rent</th><th>Total rent</th><th>Effective EMI</th><th>Total interest</th><th>Monthly upkeep</th><th>Total upkeep</th><th>Monthly saving invested</th><th>Savings so far, grown to the final year</th></tr></thead><tbody>' + yearly.join('') + '</tbody></table></div><p class="muted small">Figures are for the last month of each year. Savings are only invested while the EMI is above the rent.</p>') +
-      A.section('br-how', 'How this works', '<ol><li>When you rent, you pay monthly rent.</li><li>When you buy, you pay a down payment and registration up front, then interest to the bank, which is like rent.</li><li>So the fair comparison is: if you invested the down payment and the amount the EMI is above your rent, what would it grow to?</li><li>Owning costs maintenance every year.</li><li>The home also grows in value.</li></ol><p><b>Renting</b> = what your investments grow to, minus the rent you paid. <b>Buying</b> = what the home is worth at the end, minus what it cost (price, registration, interest and maintenance).</p><p class="muted">Based on the “Buy or rent” sheet by Ankur Warikoo, who notes he isn’t a financial adviser. Use it to think, not as a final answer.</p>');
+      A.section('br-table', 'Year-by-year workings', '<div class="tablewrap" data-scroll="br"><table class="tbl"><thead><tr><th>Year</th><th>Rent / month</th><th>Owning / month</th><th>Home value</th><th>Loan owing</th><th>Buyer has</th><th>Renter has</th><th>Buying ahead by</th></tr></thead><tbody>' + table + '</tbody></table></div>') +
+      A.section('br-how', 'How this works', '<ol><li>The buyer pays the deposit, stamp duty and fees. The renter invests that same cash on day one.</li><li>Each month, whoever pays less for housing invests the difference.</li><li>At the end, the buyer sells, pays off the loan and keeps the rest. The renter keeps the investments.</li></ol><p><b>Not included:</b> moving costs, renovations, rate changes, and the value of not having to move. Assumes your home is exempt from capital gains tax. Duty concessions were checked on 19 December 2026 and have eligibility rules, so confirm them with your state revenue office.</p><p class="muted">Started from the “Buy or rent” sheet by Ankur Warikoo and rebuilt for Australia. Planning estimates, not financial advice.</p>');
   };
 })();

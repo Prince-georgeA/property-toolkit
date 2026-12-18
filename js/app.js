@@ -18,6 +18,13 @@
       if (d.buyRent && d.buyRent.currency === '₹') d.buyRent.currency = '$';
       d.version = 2;
     }
+    // Version 3 rebuilt Buy or rent for Australia. Figures you had changed from the old defaults carry over.
+    if (d && typeof d === 'object' && d.version < 3) {
+      var o = d.buyRent || {}, n = PW.defaultBuyRent(), was = { price: 5000000, rent: 15000, downPct: 0.25, rate: 0.10, term: 20, growth: 0.08, rentInc: 0.10, invReturn: 0.12, maintPct: 0.005, maintInc: 0.05, period: 20 };
+      var to = { downPct: 'depositPct', maintInc: 'costInc' };
+      if (!o.currency || o.currency === '$') Object.keys(was).forEach(function (k) { if (typeof o[k] === 'number' && o[k] !== was[k]) n[to[k] || k] = k === 'rent' ? Math.round(o[k] * 12 / 52) : o[k]; });
+      d.buyRent = n; d.version = 3;
+    }
     return d;
   }
   A.upgrade = upgrade;
