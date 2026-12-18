@@ -1,0 +1,63 @@
+# Opens a "check the rates" issue every 8 January and 8 July.
+# It only reminds you: it never changes the app or any rates.
+name: Rates reminder
+
+on:
+  schedule:
+    # 23:12 UTC on the 7th = the morning of the 8th in Sydney (10:12 am in January, 9:12 am in July).
+    # It runs every month because GitHub switches off schedules in public repos after 60 quiet days.
+    - cron: '12 23 7 * *'
+  workflow_dispatch:
+    inputs:
+      checklist:
+        description: Open a test issue with this checklist
+        type: choice
+        options: [July, January]
+
+permissions:
+  contents: write   # save the date of the last run
+  issues: write     # open the reminder
+
+concurrency: rates-reminder
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  TZ: Australia/Sydney
+
+jobs:
+  keep-on:
+    name: Keep the schedule switched on
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Save today's date
+        run: |
+          file=.github/schedule-last-run.txt
+          if ! sha=$(gh api "repos/$REPO/contents/$file" --jq .sha 2>/dev/null); then sha=''; fi
+          args=(-f message='Keep the rates reminder switched on' -f content="$(date +%F | base64)")
+          if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
+          gh api -X PUT "repos/$REPO/contents/$file" "${args[@]}" --silent
+
+  remind:
+    name: Open the reminder
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open the issue in January and July
+        env:
+          TEST: ${{ inputs.checklist }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          case "${TEST:-$(date +%m)}" in
+            01|January) month=January ;;
+            07|July)    month=July ;;
+            *) echo 'No rates check is due this month.'; exit 0 ;;
+          esac
+          title="Check property rates: $month $(date +%Y)"
+          if [ -n "$TEST" ]; then
+            title="$title (test)"
+          elif gh issue list -R "$REPO" --state all --limit 200 --json title --jq '.[].title' | grep -Fxq "$title"; then
+            echo 'This reminder already exists.'; exit 0
+          fi
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/.github/rates-checklists/${month,,}.md" > checklist.md
+          gh issue create -R "$REPO" --title "$title" --body-file checklist.md --assignee "$OWNER"
