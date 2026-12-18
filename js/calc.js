@@ -60,6 +60,7 @@
   // Land tax on one owner's combined land in a state (ACT: per property, handled by caller)
   C.landTax = function (state, scale, land, tables, settings) {
     if (!(land > 0) || !state) return 0;
+    if (scale === 'SMSF') scale = state === 'QLD' ? 'Trust' : 'Individual'; // Queensland taxes super funds as trustees
     var rows = tables.land.filter(function (r) { return r.state === state && r.type === scale; });
     if (!rows.length) rows = tables.land.filter(function (r) { return r.state === state && r.type === 'Individual'; });
     var t = bandTax(rows, land);
@@ -87,7 +88,7 @@
       case 'Joint (A & B)': return { rate: sh * o.a + (1 - sh) * o.b, losses: true, cgt: 0.5, scale: 'Individual' };
       case 'Family trust': return { rate: num(s.trustRate), losses: false, cgt: 0.5, scale: 'Trust' };
       case 'Company': return { rate: num(s.companyRate), losses: false, cgt: 0, scale: 'Company' };
-      case 'SMSF': return { rate: num(s.smsfRate), losses: true, cgt: 1 / 3, scale: 'Individual' };
+      case 'SMSF': return { rate: num(s.smsfRate), losses: true, cgt: 1 / 3, scale: 'SMSF' };
     }
     return { rate: o.a, losses: true, cgt: 0.5, scale: 'Individual' };
   };
@@ -620,7 +621,7 @@
     var full = C.stampDuty(state, price, T), v = num(price);
     if (!(v > 0)) return 0;
     var home = state === 'QLD' ? (v <= 350000 ? v * 0.01 : full - 7175) : full; // QLD home concession
-    if (!first) return home;
+    if (!first) return state === 'ACT' ? C.actHomeDuty(v) : home;
     switch (state) {
       case 'NSW': return v <= 800000 ? 0 : v < 1000000 ? C.stampDuty(state, 1000000, T) * (v - 800000) / 200000 : full;
       case 'VIC': return v <= 600000 ? 0 : v <= 750000 ? full * (v - 600000) / 150000 : full;
@@ -630,6 +631,10 @@
       case 'ACT': return 0;
     }
     return full; // TAS and NT: no first-home duty relief
+  };
+  // ACT owner-occupier scale, unchanged for 2026-27
+  C.actHomeDuty = function (v) {
+    return v > 1455000 ? v * 0.0454 : bandTax([{ from: 0, base: 0, rate: 0.0028 }, { from: 260000, base: 728, rate: 0.022 }, { from: 300000, base: 1608, rate: 0.034 }, { from: 500000, base: 8408, rate: 0.0432 }, { from: 750000, base: 19208, rate: 0.059 }, { from: 1000000, base: 33958, rate: 0.064 }], v);
   };
   // Rough lenders mortgage insurance, as a share of the loan
   C.lmiRate = function (lvr) { return lvr <= 0.8 + 1e-9 ? 0 : lvr <= 0.85 + 1e-9 ? 0.012 : lvr <= 0.9 + 1e-9 ? 0.024 : 0.04; };
