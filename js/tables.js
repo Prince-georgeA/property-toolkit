@@ -336,45 +336,45 @@ PW.SRC = {
 "from": 0.0,
 "base": 0.0,
 "rate": 0.0125,
-"note": "1 Jul 2025 bands (2026-27 indexed bands not yet confirmed — check Revenue NSW)"
+"note": "Contracts from 1 Jul 2026 to 30 Jun 2027"
 },
 {
 "state": "NSW",
 "type": "All",
-"from": 17000.0,
-"base": 212.0,
+"from": 18000.0,
+"base": 225.0,
 "rate": 0.015,
 "note": ""
 },
 {
 "state": "NSW",
 "type": "All",
-"from": 37000.0,
-"base": 512.0,
+"from": 38000.0,
+"base": 525.0,
 "rate": 0.0175,
 "note": ""
 },
 {
 "state": "NSW",
 "type": "All",
-"from": 99000.0,
-"base": 1597.0,
+"from": 103000.0,
+"base": 1662.0,
 "rate": 0.035,
 "note": ""
 },
 {
 "state": "NSW",
 "type": "All",
-"from": 372000.0,
-"base": 11152.0,
+"from": 387000.0,
+"base": 11602.0,
 "rate": 0.045,
 "note": ""
 },
 {
 "state": "NSW",
 "type": "All",
-"from": 1240000.0,
-"base": 50212.0,
+"from": 1290000.0,
+"base": 52237.0,
 "rate": 0.055,
 "note": ""
 },
@@ -722,7 +722,7 @@ PW.SRC = {
 "from": 0.0,
 "base": 0.0,
 "rate": 0.0,
-"note": "2026 land tax year, combined NSW land"
+"note": "2026 and 2027 land tax years, combined NSW land"
 },
 {
 "state": "NSW",
@@ -954,7 +954,7 @@ PW.SRC = {
 "from": 0.0,
 "base": 0.0,
 "rate": 0.0,
-"note": "From 1 Jul 2025 (latest published)"
+"note": "Scale from 1 Jul 2025, still current for 2026-27"
 },
 {
 "state": "TAS",

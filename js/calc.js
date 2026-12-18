@@ -60,6 +60,7 @@
   // Land tax on one owner's combined land in a state (ACT: per property, handled by caller)
   C.landTax = function (state, scale, land, tables, settings) {
     if (!(land > 0) || !state) return 0;
+    if (scale === 'SMSF') scale = state === 'QLD' ? 'Trust' : 'Individual'; // Queensland taxes super funds as trustees
     var rows = tables.land.filter(function (r) { return r.state === state && r.type === scale; });
     if (!rows.length) rows = tables.land.filter(function (r) { return r.state === state && r.type === 'Individual'; });
     var t = bandTax(rows, land);
@@ -87,7 +88,7 @@
       case 'Joint (A & B)': return { rate: sh * o.a + (1 - sh) * o.b, losses: true, cgt: 0.5, scale: 'Individual' };
       case 'Family trust': return { rate: num(s.trustRate), losses: false, cgt: 0.5, scale: 'Trust' };
       case 'Company': return { rate: num(s.companyRate), losses: false, cgt: 0, scale: 'Company' };
-      case 'SMSF': return { rate: num(s.smsfRate), losses: true, cgt: 1 / 3, scale: 'Individual' };
+      case 'SMSF': return { rate: num(s.smsfRate), losses: true, cgt: 1 / 3, scale: 'SMSF' };
     }
     return { rate: o.a, losses: true, cgt: 0.5, scale: 'Individual' };
   };
@@ -247,11 +248,15 @@
       var expected = num(p.rent) * daysFY / 7;
       var alerts = [];
       function due(x) { var dt = d(x); return dt && C.days(today, dt) <= warn; }
+      var rule = C.lossRule(p.owner, p.contractDate || p.purchaseDate, p.newBuild);
+      // settled after Budget night (or no date): the contract date could change which tax rules apply
+      var askContract = rule.code === 'ring' && !p.contractDate;
+      if (askContract) alerts.push('Add contract date');
       if (due(p.leaseEnds)) alerts.push('Lease due');
       if (due(p.insRenews)) alerts.push('Insurance due');
       if (myLoans.some(function (l) { return fin.loanCalc(l).alerts.length; })) alerts.push('Loan date due (see Finance)');
       else if (!myLoans.length && p.loanType === 'IO' && due(p.ioEnds)) alerts.push('IO period ending');
-      return { p: p, rule: C.lossRule(p.owner, p.contractDate || p.purchaseDate, p.newBuild), parties: C.parties(p.owner, s, p.share), kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
+      return { p: p, rule: rule, askContract: askContract, parties: C.parties(p.owner, s, p.share), kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
         usable: Math.max(0, value * 0.8 - bal), gy: value ? num(p.rent) * 52 / value : 0, rentM: rentM, intM: intYr / 12,
         holding: holding, holdingSource: holdingSource, ot: ot, group: p.owner + '|' + p.state,
         growth: num(p.price) ? value / num(p.price) - 1 : 0, rentRecv: rentRecv, rentExp: expected, gap: rentRecv - expected, alerts: alerts };
@@ -616,7 +621,7 @@
     var full = C.stampDuty(state, price, T), v = num(price);
     if (!(v > 0)) return 0;
     var home = state === 'QLD' ? (v <= 350000 ? v * 0.01 : full - 7175) : full; // QLD home concession
-    if (!first) return home;
+    if (!first) return state === 'ACT' ? C.actHomeDuty(v) : home;
     switch (state) {
       case 'NSW': return v <= 800000 ? 0 : v < 1000000 ? C.stampDuty(state, 1000000, T) * (v - 800000) / 200000 : full;
       case 'VIC': return v <= 600000 ? 0 : v <= 750000 ? full * (v - 600000) / 150000 : full;
@@ -626,6 +631,10 @@
       case 'ACT': return 0;
     }
     return full; // TAS and NT: no first-home duty relief
+  };
+  // ACT owner-occupier scale, unchanged for 2026-27
+  C.actHomeDuty = function (v) {
+    return v > 1455000 ? v * 0.0454 : bandTax([{ from: 0, base: 0, rate: 0.0028 }, { from: 260000, base: 728, rate: 0.022 }, { from: 300000, base: 1608, rate: 0.034 }, { from: 500000, base: 8408, rate: 0.0432 }, { from: 750000, base: 19208, rate: 0.059 }, { from: 1000000, base: 33958, rate: 0.064 }], v);
   };
   // Rough lenders mortgage insurance, as a share of the loan
   C.lmiRate = function (lvr) { return lvr <= 0.8 + 1e-9 ? 0 : lvr <= 0.85 + 1e-9 ? 0.012 : lvr <= 0.9 + 1e-9 ? 0.024 : 0.04; };
