@@ -91,8 +91,112 @@
     }
     return { rate: o.a, losses: true, cgt: 0.5, scale: 'Individual' };
   };
-  function taxOnProfit(profit, ot) { return profit < 0 ? (ot.losses ? -profit * ot.rate : 0) : -profit * ot.rate; }
-  C.taxOnProfit = taxOnProfit;
+
+  // ---------- TAX RULES FROM 1 JULY 2027 ----------
+  // Treasury Laws Amendment (Tax Reform No. 1) Act 2026:
+  //  - losses on established homes contracted after 7:30pm AEST 12 May 2026 only offset residential property
+  //    income and gains, and carry forward;
+  //  - the 50% CGT discount stops for growth after that date: CPI indexation and a 30% minimum tax instead.
+  //    First buyers of new builds can choose either method. Companies and SMSFs keep their CGT rules.
+  C.REFORM = new Date(Date.UTC(2027, 6, 1));
+  C.BUDGET_DAY = '2026-05-12';
+  var YEAR = 365.25 * 86400000;
+  C.addYears = function (x, n) { return new Date(+x + n * YEAR); };
+  // share of the 12 months from `start` that falls before 1 July 2027
+  function oldShare(start) { return Math.max(0, Math.min(1, (C.REFORM - start) / YEAR)); }
+
+  // How losses on one property are treated
+  C.lossRule = function (owner, contractDate, newBuild) {
+    if (owner === 'Family trust' || owner === 'Company') return { code: 'trapped', label: 'Losses stay in the ' + (owner === 'Company' ? 'company' : 'trust'), help: 'A loss can’t cut your own tax. It carries forward against later profits here.' };
+    if (owner === 'SMSF') return { code: 'full', label: 'Super fund: not affected', help: 'Super funds, including SMSFs, are outside the new negative gearing limit.' };
+    if (newBuild) return { code: 'full', label: 'New build: keeps negative gearing', help: 'For the first buyer only. The next investor to buy it won’t get this, which can affect resale.' };
+    if (contractDate && contractDate <= C.BUDGET_DAY) return { code: 'full', label: 'Bought before the 2026 Budget: keeps negative gearing', help: 'Contract signed by 7:30pm AEST, 12 May 2026.' };
+    return { code: 'ring', label: 'Established home: losses carried forward from 1 July 2027', help: 'From then a loss only offsets residential rent and property gains, not salary. What you can’t use carries forward.' };
+  };
+
+  // Who pays the tax: [{ id, share }]
+  C.parties = function (owner, s, jointShare) {
+    var sh = pick(jointShare, num(s.jointShareA, 0.5));
+    if (owner === 'Owner B') return [{ id: 'B', share: 1 }];
+    if (owner === 'Joint (A & B)') return [{ id: 'A', share: sh }, { id: 'B', share: 1 - sh }];
+    if (owner === 'Family trust' || owner === 'Company' || owner === 'SMSF') return [{ id: owner, share: 1 }];
+    return [{ id: 'A', share: 1 }];
+  };
+  function partyIncome(id, s) { return id === 'A' ? num(s.ownerAIncome) : id === 'B' ? num(s.ownerBIncome) : 0; }
+  function isPerson(id) { return id === 'A' || id === 'B'; }
+  function flatRate(id, s) { return id === 'Family trust' ? num(s.trustRate) : id === 'Company' ? num(s.companyRate) : num(s.smsfRate); }
+  // Total tax (with Medicare levy) on a taxable amount, bracket by bracket
+  C.taxAt = function (id, x, s, T) {
+    if (isPerson(id)) return x > 0 ? C.incomeTax(x, T) + num(s.medicare) * x : 0;
+    return (id === 'SMSF' ? x : Math.max(0, x)) * flatRate(id, s);
+  };
+  // One owner's residential property tax for a year.
+  // free = net rent where losses can cut any tax; ring = net rent where they can't; carry = losses brought forward
+  C.partyYear = function (id, free, ring, carry, s, T) {
+    var pool = num(carry) + Math.max(0, -ring), inc = Math.max(0, free) + Math.max(0, ring);
+    var used = Math.min(pool, inc), taxable = free + Math.max(0, ring) - used, base = partyIncome(id, s);
+    return { refund: C.taxAt(id, base, s, T) - C.taxAt(id, base + taxable, s, T), taxable: taxable, used: used, carry: pool - used };
+  };
+  // Yearly tax effect of adding one more property (profit) on top of what each owner already has.
+  // others = { id: { free, ring } }; carry = { id: { w: with, o: without } }; old = share of the year under the old rules
+  C.addedTax = function (profit, rule, parties, others, carry, old, s, T) {
+    var out = { refund: 0, carry: {}, taxable: {} };
+    parties.forEach(function (p) {
+      var o = others[p.id] || { free: 0, ring: 0, carry: 0 }, c = carry && carry[p.id] || { w: num(o.carry), o: num(o.carry) };
+      var mine = profit * p.share, f = rule.code === 'trapped' ? 0 : rule.code === 'ring' ? old : 1, k = isPerson(p.id) ? old : 0;
+      var oFree = o.free + k * o.ring, oRing = (1 - k) * o.ring;
+      var w = C.partyYear(p.id, oFree + f * mine, oRing + (1 - f) * mine, c.w, s, T), x = C.partyYear(p.id, oFree, oRing, c.o, s, T);
+      out.refund += w.refund - x.refund; out.carry[p.id] = { w: w.carry, o: x.carry }; out.taxable[p.id] = w.taxable;
+    });
+    return out;
+  };
+  C.carriedLoss = function (carry) { return Object.keys(carry || {}).reduce(function (t, k) { return t + Math.max(0, carry[k].w - carry[k].o); }, 0); };
+
+  // CGT on one sale.
+  // x: owner, share, start, end (dates), buy, sell (prices), net (after selling costs), base (cost base before
+  // capital works), cwPre, cwPost (capital works claimed before / after 1 July 2027), v27 (value then, or null),
+  // newBuild, mr (main residence share), carry { id: amount }, taxable { id: other taxable rent }
+  C.saleTax = function (x, s, T) {
+    var held = C.days(x.start, x.end) >= 365, keep = 1 - num(x.mr), cw = num(x.cwPre) + num(x.cwPost), ot = C.ownerTax(x.owner, s, T, x.share);
+    var gain = x.net - (x.base - cw), o = { gain: gain * keep, held: held, pre: 0, post: 0, v27: null, topUp: 0, tax: 0, method: '' };
+    var indexed = (x.owner !== 'Company' && x.owner !== 'SMSF') && x.end >= C.REFORM;
+    if (indexed) {
+      var from = x.start, cost = x.base, preGain = 0;
+      if (x.start < C.REFORM) {
+        // ATO method: one steady growth rate from purchase to sale, unless there is a valuation
+        o.v27 = has(x.v27) ? +x.v27 : x.buy > 0 && x.sell > 0 ? x.buy * Math.pow(x.sell / x.buy, (C.REFORM - x.start) / (x.end - x.start)) : x.sell;
+        o.valued = has(x.v27);
+        preGain = o.v27 - (x.base - num(x.cwPre)); from = C.REFORM; cost = o.v27;
+      }
+      o.index = held ? Math.pow(1 + num(s.cpi, 0.025), C.days(from, x.end) / 365.25) : 1;
+      var plain = x.net - (cost - num(x.cwPost)), real = x.net - (cost * o.index - num(x.cwPost));
+      var post = plain < 0 ? plain : Math.max(0, real); // indexation can't create a loss
+      if (preGain < 0) { post += preGain; preGain = 0; }
+      if (post < 0) { preGain = Math.max(0, preGain + post); post = 0; }
+      o.pre = preGain * keep; o.post = post * keep;
+    }
+    function run(pre, post, disc, floor) { // carried losses come off the older gain first
+      var r = { tax: 0, topUp: 0, used: 0, taxed: 0 };
+      C.parties(x.owner, s, x.share).forEach(function (p) {
+        var a = Math.max(0, pre * p.share), b = Math.max(0, post * p.share), c = num(x.carry && x.carry[p.id]);
+        var u = Math.min(c, a), v = Math.min(c - u, b); a = (a - u) * (1 - disc); b -= v; r.used += u + v; r.taxed += a + b;
+        var base = partyIncome(p.id, s) + num(x.taxable && x.taxable[p.id]);
+        r.tax += C.taxAt(p.id, base + a + b, s, T) - C.taxAt(p.id, base, s, T);
+        if (floor && b > 0) {
+          var own = isPerson(p.id) ? C.incomeTax(Math.max(0, base + a + b), T) - C.incomeTax(Math.max(0, base + a), T) : b * flatRate(p.id, s);
+          var top = Math.max(0, 0.3 * b - own); r.tax += top; r.topUp += top;
+        }
+      });
+      return r;
+    }
+    var disc = held ? ot.cgt : 0, best = null;
+    if (indexed) {
+      best = run(o.pre, o.post, disc, true); o.method = o.pre > 0 ? 'Split at 1 July 2027: 50% discount before, indexation after' : 'Indexation, 30% minimum tax';
+      if (x.newBuild) { var alt = run(o.gain, 0, disc, false); if (alt.tax <= best.tax) { best = alt; o.method = 'New build: 50% discount chosen'; o.discountChosen = true; } }
+    } else { best = run(o.gain, 0, disc, false); o.method = !held ? 'No discount: held under 12 months' : disc ? (x.owner === 'SMSF' ? 'One-third discount' : '50% discount') : 'No discount for companies'; }
+    o.tax = Math.max(0, best.tax); o.topUp = best.topUp; o.lossUsed = best.used; o.taxed = best.taxed;
+    return o;
+  };
 
   // ---------- MARKET WATCHLIST ----------
   C.WEIGHTS = [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.2];
@@ -147,7 +251,7 @@
       if (due(p.insRenews)) alerts.push('Insurance due');
       if (myLoans.some(function (l) { return fin.loanCalc(l).alerts.length; })) alerts.push('Loan date due (see Finance)');
       else if (!myLoans.length && p.loanType === 'IO' && due(p.ioEnds)) alerts.push('IO period ending');
-      return { p: p, kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
+      return { p: p, rule: C.lossRule(p.owner, p.contractDate || p.purchaseDate, p.newBuild), parties: C.parties(p.owner, s, p.share), kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
         usable: Math.max(0, value * 0.8 - bal), gy: value ? num(p.rent) * 52 / value : 0, rentM: rentM, intM: intYr / 12,
         holding: holding, holdingSource: holdingSource, ot: ot, group: p.owner + '|' + p.state,
         growth: num(p.price) ? value / num(p.price) - 1 : 0, rentRecv: rentRecv, rentExp: expected, gap: rentRecv - expected, alerts: alerts };
@@ -165,17 +269,47 @@
       if (r.landTax === undefined) r.landTax = 0;
       r.holdM = (r.holding + r.landTax) / 12;
       r.cfM = r.rentM - r.intM - r.holdM;
-      var taxable = r.cfM - num(r.p.dep) / 12;
-      r.cfatM = r.cfM + taxOnProfit(taxable, r.ot);
+      r.profit = r.cfM * 12 - num(r.p.dep);
     });
-    var t = { n: rows.length, value: 0, price: 0, loans: 0, off: 0, equity: 0, usable: 0, rentM: 0, intM: 0, holdM: 0, cfM: 0, cfatM: 0, landTax: 0, gap: 0, recv: 0, exp: 0, alerts: 0 };
-    rows.forEach(function (r) { t.value += num(r.p.value); t.price += num(r.p.price); t.loans += r.bal; t.off += r.off; t.equity += r.equity; t.usable += r.usable; t.rentM += r.rentM; t.intM += r.intM; t.holdM += r.holdM; t.cfM += r.cfM; t.cfatM += r.cfatM; t.landTax += r.landTax; t.gap += r.gap; t.recv += r.rentRecv; t.exp += r.rentExp; if (r.alerts.length) t.alerts++; });
+    var now = C.portfolioTax(rows, s, T, today < C.REFORM), later = C.portfolioTax(rows, s, T, false);
+    rows.forEach(function (r, i) {
+      r.cfatM = r.cfM + now.rows[i].refund / 12; r.cfatLaterM = r.cfM + later.rows[i].refund / 12;
+      r.taxRate = now.rows[i].rate; r.carryYear = later.rows[i].carried;
+    });
+    var t = { n: rows.length, value: 0, price: 0, loans: 0, off: 0, equity: 0, usable: 0, rentM: 0, intM: 0, holdM: 0, cfM: 0, cfatM: 0, cfatLaterM: 0, carryYear: 0, landTax: 0, gap: 0, recv: 0, exp: 0, alerts: 0 };
+    rows.forEach(function (r) { t.value += num(r.p.value); t.price += num(r.p.price); t.loans += r.bal; t.off += r.off; t.equity += r.equity; t.usable += r.usable; t.rentM += r.rentM; t.intM += r.intM; t.holdM += r.holdM; t.cfM += r.cfM; t.cfatM += r.cfatM; t.cfatLaterM += r.cfatLaterM; t.carryYear += r.carryYear; t.landTax += r.landTax; t.gap += r.gap; t.recv += r.rentRecv; t.exp += r.rentExp; if (r.alerts.length) t.alerts++; });
     t.lvr = t.value ? t.loans / t.value : 0;
     var byState = ['NSW', 'VIC', 'QLD', 'WA', 'SA', 'TAS', 'ACT', 'NT'].map(function (st) {
       var rs = rows.filter(function (r) { return r.p.state === st; });
       return { state: st, n: rs.length, land: rs.reduce(function (a, r) { return a + r.land; }, 0), tax: rs.reduce(function (a, r) { return a + r.landTax; }, 0) };
     });
-    return { rows: rows, totals: t, groups: groups, byState: byState, fin: fin };
+    return { rows: rows, totals: t, groups: groups, byState: byState, fin: fin, others: later.parties };
+  };
+  // Tax on every property together, owner by owner, then shared back to each property.
+  // old = true: rules up to 30 June 2027. extra = optional further losses per row.
+  C.portfolioTax = function (rows, s, T, old, extra) {
+    var P = {}, res = rows.map(function () { return { refund: 0, carried: 0, rate: 0 }; }), total = 0;
+    rows.forEach(function (r, i) {
+      var net = r.profit - num(extra && extra[i]);
+      r.parties.forEach(function (p) {
+        var q = P[p.id] = P[p.id] || { free: 0, ring: 0, pos: 0, neg: 0, carry: 0, items: [] }, v = net * p.share;
+        var ring = r.rule.code === 'trapped' || (r.rule.code === 'ring' && !old);
+        if (ring) { q.ring += v; if (v > 0) q.pos += v; else q.neg -= v; } else q.free += v;
+        q.carry += num(r.p.carriedLoss) * p.share; q.items.push({ i: i, v: v, ring: ring, share: p.share });
+      });
+    });
+    Object.keys(P).forEach(function (id) {
+      var q = P[id], y = C.partyYear(id, q.free, q.ring, q.carry, s, T), base = partyIncome(id, s);
+      var rate = Math.abs(y.taxable) > 1 ? -y.refund / y.taxable : isPerson(id) ? C.marginal(base, T) + num(s.medicare) : flatRate(id, s);
+      var newUse = Math.max(0, y.used - q.carry), frac = q.neg ? Math.min(1, (q.ring >= 0 ? q.neg : q.pos + newUse) / q.neg) : 1;
+      var carryUsed = y.used - newUse, plus = q.items.reduce(function (a, t) { return a + Math.max(0, t.v); }, 0);
+      q.items.forEach(function (t) {
+        var u = t.v < 0 && t.ring ? t.v * frac : t.v; if (t.v > 0 && plus) u -= carryUsed * t.v / plus;
+        res[t.i].refund -= u * rate; res[t.i].rate += rate * t.share; if (t.v < 0 && t.ring) res[t.i].carried += -t.v * (1 - frac);
+      });
+      total += y.refund;
+    });
+    return { rows: res, parties: P, refund: total };
   };
   C.existingLand = function (state, today, T, owner, st) {
     var pf = C.portfolio(state, today, T), g = pf.groups[owner + '|' + st];
@@ -207,7 +341,11 @@
     var D = C.dealDefaults(deal, s, T, state, today);
     var g = function (k) { return pick(deal[k], num(D[k])); };
     var price = num(deal.price);
-    var r = { D: D };
+    var r = { D: D }, pf = C.portfolio(state, today, T);
+    var entity = deal.entity || 'Owner A', parties = r.parties = C.parties(entity, s, deal.jointShare);
+    r.start = d(deal.contractDate) || today; r.contract = deal.contractDate || C.isoDate(today);
+    r.rule = C.lossRule(entity, r.contract, deal.newBuild); r.others = pf.others;
+    r.changes = r.rule.code === 'ring' && r.start < C.REFORM && today < C.REFORM; // loses its refund part-way
     r.sd = g('sd');
     r.costs = r.sd + g('solicitor') + g('bp') + g('strata') + g('loanFee') + g('valuation') + g('title') + g('depSched') + num(deal.lmi) + num(deal.repairs) + g('other');
     r.allIn = price + r.costs;
@@ -236,11 +374,16 @@
     r.dep = pick(deal.depreciation, r.depAuto);
     r.depWorth = deal.built ? (num(deal.built) >= 1987 ? 'Yes' : 'No') : '';
     r.cfBefore = r.rentNet - r.holding - r.repay;
-    r.taxPL = r.rentNet - r.holding - r.interest - r.dep;
-    r.refund = taxOnProfit(r.taxPL, ot);
+    // the capital expenditure reserve is cash set aside, not a deduction
+    r.taxPL = r.rentNet - (r.holding - r.capex) - r.interest - r.dep;
+    var taxed = C.addedTax(r.taxPL, r.rule, parties, r.others, null, 0, s, T);
+    r.refund = taxed.refund; r.carried = C.carriedLoss(taxed.carry);
+    r.refundOld = C.addedTax(r.taxPL, r.rule, parties, r.others, null, 1, s, T).refund;
+    r.otherRent = parties.reduce(function (a, p) { var o = r.others[p.id]; return a + (o ? o.free + o.ring : 0); }, 0);
     r.cfAfter = r.cfBefore + r.refund; r.cfAfterM = r.cfAfter / 12; r.cfBeforeM = r.cfBefore / 12;
     var extra = r.loan * 0.02;
-    r.cfAfter2M = (r.cfBefore - extra + taxOnProfit(r.taxPL - extra, ot)) / 12;
+    r.cfAfter2M = (r.cfBefore - extra + C.addedTax(r.taxPL - extra, r.rule, parties, r.others, null, 0, s, T).refund) / 12;
+    r.cfAfterOldM = (r.cfBefore + r.refundOld) / 12;
     r.grossYield = price ? r.gross / price : 0;
     r.netYield = price ? (r.rentNet - r.holding) / price : 0;
     r.coc = r.cash ? r.cfAfter / r.cash : 0;
@@ -270,11 +413,12 @@
     var years = [], price = num(deal.price), ot = r.ot;
     var y0 = { year: 0, value: price, land: r.landValue, cfAfter: -r.cash, loanEnd: r.loan, equity: price - r.loan, lvr: price ? r.loan / price : 0, cum: -r.cash, irrCash: -r.cash };
     years.push(y0);
+    var carry = null, cwPre = 0, cwPost = 0, capex = r.capex, last = null;
     var loan = r.loan, rent = r.rentNet, fixed = r.fixed, pml = r.pm + r.letting, cum = -r.cash;
     var io = r.loanType === 'PI' ? 0 : Math.min(r.ioYears, r.term), piPay = null;
     var rg = num(s.rentGrowth), ci = num(s.costInflation);
     for (var y = 1; y <= 10; y++) {
-      if (y > 1) { rent *= 1 + rg; pml *= 1 + rg; fixed *= 1 + ci; }
+      if (y > 1) { rent *= 1 + rg; pml *= 1 + rg; fixed *= 1 + ci; capex *= 1 + ci; }
       var value = price * Math.pow(1 + growth, y), land = r.landValue * Math.pow(1 + growth, y), exist = r.existingLand * Math.pow(1 + growth, y);
       var lt = deal.state === 'ACT' ? C.landTax('ACT', ot.scale, land, T, s) : C.landTax(deal.state, ot.scale, exist + land, T, s) - C.landTax(deal.state, ot.scale, exist, T, s);
       var start = loan, interest = start * r.rate, principal = 0;
@@ -284,15 +428,19 @@
       }
       loan = start - principal;
       var cfb = rent - fixed - pml - lt - interest - principal;
-      var tax = taxOnProfit(rent - fixed - pml - lt - interest - r.dep, ot);
+      var old = oldShare(C.addYears(r.start, y - 1));
+      last = C.addedTax(rent - (fixed - capex) - pml - lt - interest - r.dep, r.rule, r.parties, r.others, carry, old, s, T);
+      var tax = last.refund; carry = last.carry; cwPre += r.dep * old; cwPost += r.dep * (1 - old);
       var cfa = cfb + tax; cum += cfa;
-      years.push({ year: y, value: value, land: land, rent: rent, fixed: fixed, pml: pml, landTax: lt, loanStart: start, interest: interest, principal: principal, cfBefore: cfb, dep: r.dep, tax: tax, cfAfter: cfa, loanEnd: loan, equity: value - loan, lvr: value ? loan / value : 0, cum: cum, irrCash: cfa });
+      years.push({ year: y, value: value, land: land, rent: rent, fixed: fixed, pml: pml, landTax: lt, loanStart: start, interest: interest, principal: principal, cfBefore: cfb, dep: r.dep, tax: tax, carried: C.carriedLoss(carry), cfAfter: cfa, loanEnd: loan, equity: value - loan, lvr: value ? loan / value : 0, cum: cum, irrCash: cfa });
     }
     var y10 = years[10], sale = {};
     sale.price = y10.value; sale.selling = y10.value * num(s.sellingCosts); sale.loan = y10.loanEnd;
     sale.costBase = price + r.costs - r.dep * 10;
-    sale.gain = sale.price - sale.selling - sale.costBase;
-    sale.cgt = sale.gain > 0 ? sale.gain * (1 - ot.cgt) * ot.rate : 0;
+    var mine = {}; Object.keys(carry).forEach(function (k) { mine[k] = Math.max(0, carry[k].w - carry[k].o); });
+    sale.tax = C.saleTax({ owner: deal.entity || 'Owner A', share: deal.jointShare, start: r.start, end: C.addYears(r.start, 10), buy: price, sell: sale.price, net: sale.price - sale.selling,
+      base: price + r.costs, cwPre: cwPre, cwPost: cwPost, v27: null, newBuild: deal.newBuild, carry: mine, taxable: last.taxable }, s, T);
+    sale.gain = sale.tax.gain; sale.cgt = sale.tax.tax;
     sale.cash = sale.price - sale.selling - sale.loan - sale.cgt;
     sale.profit = y10.cum + sale.cash;
     y10.irrCash = y10.cfAfter + sale.cash;
@@ -372,17 +520,17 @@
     var s = state.settings, st = state.stress || {}, fin = pf.fin, t = pf.totals;
     var rise = num(st.rise, 0.02), vac = num(st.vacMonths, 4), sw = st.ioSwitch !== false;
     var o = {};
-    o.now = t.cfatM * 12;
+    o.now = t.cfatLaterM * 12; o.later = Math.abs(t.cfatLaterM - t.cfatM) > 0.5;
     o.vacancy = -(t.n ? t.rentM / t.n : 0) * vac;
-    var inv = 0, home = 0, extraRep = 0;
+    var inv = 0, home = 0, extraRep = 0, extra = pf.rows.map(function (r) { return t.rentM ? -o.vacancy * r.rentM / t.rentM : 0; });
     fin.rows.forEach(function (x) {
       var l = x.l, fe = d(l.fixedEnds);
       var exposed = l.fixedVar !== 'Fixed' || (fe && C.days(today, fe) <= 365);
       var base = num(l.balance) - Math.min(num(l.offset), num(l.balance));
-      if (exposed) { if (l.purpose === 'Home') home += base * rise; else inv += base * rise; }
+      if (exposed) { if (l.purpose === 'Home') home += base * rise; else { inv += base * rise; pf.rows.forEach(function (r, i) { if (r.p.id === l.prop) extra[i] += base * rise * num(l.deductible, 1); }); } }
       if (sw && l.ioPi === 'IO') extraRep += x.c.pi - x.c.now;
     });
-    o.extraInt = -inv; o.refund = (-o.vacancy + inv) * C.owners(s, T).a; o.extraRep = -extraRep; o.home = -home;
+    o.extraInt = -inv; o.refund = C.portfolioTax(pf.rows, s, T, false, extra).refund - C.portfolioTax(pf.rows, s, T, false).refund; o.extraRep = -extraRep; o.home = -home;
     o.bad = o.now + o.vacancy + o.extraInt + o.refund + o.extraRep + o.home;
     o.badM = o.bad / 12;
     o.withinTopUp = -o.badM <= num(s.topUp);
@@ -406,20 +554,26 @@
         logNet += c.type === 'Income' ? num(e.amount) : -num(e.amount);
       });
       var o = { r: r, years: years, improve: improve };
-      o.costBase = num(p.price) + num(p.purchCosts) + improve - num(p.capWorks);
       o.value = num(p.value); o.selling = o.value * num(s.sellingCosts);
-      o.gain = (o.value - o.selling - o.costBase) * (1 - num(p.mrShare));
-      o.disc = years >= 1 ? r.ot.cgt : 0; o.rate = r.ot.rate;
-      o.cgt = o.gain > 0 ? o.gain * (1 - o.disc) * o.rate : 0;
+      var start = pd || today, cw = num(p.capWorks), preCw = today < C.REFORM || start >= C.REFORM ? 1 : (C.REFORM - start) / (today - start);
+      if (start >= C.REFORM) preCw = 0;
+      var others = {}; r.parties.forEach(function (q) { var z = pf.others[q.id]; others[q.id] = z ? C.partyYear(q.id, z.free, z.ring, z.carry, s, T).taxable : 0; });
+      function sale(end, price, extraLoss) {
+        var carry = {}; r.parties.forEach(function (q) { carry[q.id] = (num(p.carriedLoss) + num(extraLoss)) * q.share; });
+        return C.saleTax({ owner: p.owner, share: p.share, start: start, end: end, buy: num(p.price), sell: price, net: price * (1 - num(s.sellingCosts)), base: num(p.price) + num(p.purchCosts) + improve,
+          cwPre: cw * preCw, cwPost: cw * (1 - preCw), v27: p.value2027, newBuild: p.newBuild, mr: p.mrShare, carry: carry, taxable: others }, s, T);
+      }
+      o.costBase = num(p.price) + num(p.purchCosts) + improve - cw;
+      o.tax = sale(today, o.value, 0); o.gain = o.tax.gain; o.cgt = o.tax.tax;
       o.loan = r.bal;
       o.cashNow = o.value - o.selling - o.cgt - o.loan;
       o.cashIn = num(p.cashIn); o.before = num(p.cfBefore); o.logNet = logNet;
       o.profit = o.cashNow - o.cashIn + o.before + o.logNet;
       o.ret = o.cashIn > 0 && years > 0 && o.cashIn + o.profit > 0 ? Math.pow((o.cashIn + o.profit) / o.cashIn, 1 / years) - 1 : null;
       var g = num(s.growthMod), v5 = o.value * Math.pow(1 + g, 5), sell5 = v5 * num(s.sellingCosts);
-      var gain5 = (v5 - sell5 - o.costBase) * (1 - num(p.mrShare));
-      var cgt5 = gain5 > 0 ? gain5 * (1 - r.ot.cgt) * o.rate : 0;
-      o.hold = v5 - sell5 - cgt5 - o.loan + r.cfatM * 12 * 5;
+      var oldYears = Math.max(0, Math.min(5, (C.REFORM - today) / YEAR));
+      o.tax5 = sale(C.addYears(today, 5), v5, r.carryYear * (5 - oldYears)); o.cgt5 = o.tax5.tax;
+      o.hold = v5 - sell5 - o.cgt5 - o.loan + 12 * (r.cfatM * oldYears + r.cfatLaterM * (5 - oldYears));
       o.sell = o.cashNow * Math.pow(1 + num(s.altReturn), 5);
       o.diff = o.hold - o.sell;
       o.guide = o.diff >= 0 ? 'Holding looks better — check with your accountant' : 'Selling looks better — check with your accountant';
@@ -457,44 +611,60 @@
   };
 
   // ---------- BUY OR RENT ----------
-  C.buyRent = function (b, periodOverride) {
-    var years = periodOverride || Math.max(1, Math.round(num(b.period, 20)));
-    var o = {};
-    o.effRent = num(b.rent) * (1 - num(b.hra));
-    o.yearlyRent = o.effRent * 12;
-    o.regAmt = num(b.price) * num(b.regPct);
-    o.downAmt = num(b.price) * num(b.downPct);
-    o.upfront = o.regAmt + o.downAmt;
-    o.loan = num(b.price) - o.downAmt;
-    o.emi = C.pmt(num(b.rate) / 12, num(b.term) * 12, o.loan);
-    o.effRate = num(b.rate) * (1 - num(b.taxBracket));
-    o.effEmi = C.pmt(o.effRate / 12, num(b.term) * 12, o.loan);
-    o.maintM = num(b.price) * num(b.maintPct) / 12;
-    var months = years * 12, loanMonths = num(b.term) * 12, bal = o.loan, r = o.effRate / 12, ir = num(b.invReturn) / 12;
-    var cumRent = 0, cumInt = 0, cumMaint = 0, cumFV = 0, table = [];
-    for (var m = 1; m <= months; m++) {
-      var yr = Math.floor((m - 1) / 12);
-      var rent = o.effRent * Math.pow(1 + num(b.rentInc), yr);
-      var maint = o.maintM * Math.pow(1 + num(b.maintInc), yr);
-      var emi = m <= loanMonths ? o.effEmi : 0;
-      var interest = m <= loanMonths ? bal * r : 0;
-      bal = m <= loanMonths ? bal - (emi - interest) : 0;
-      var save = Math.max(0, emi - rent);
-      var fv = save * Math.pow(1 + ir, months - m);
-      cumRent += rent; cumInt += interest; cumMaint += maint; cumFV += fv;
-      table.push({ m: m, rent: rent, cumRent: cumRent, emi: emi, interest: interest, cumInt: cumInt, maint: maint, cumMaint: cumMaint, save: save, fv: fv, cumFV: cumFV });
+  // Stamp duty for someone buying a home to live in. Concessions checked 19 Dec 2026.
+  C.homeDuty = function (state, price, first, newHome, T) {
+    var full = C.stampDuty(state, price, T), v = num(price);
+    if (!(v > 0)) return 0;
+    var home = state === 'QLD' ? (v <= 350000 ? v * 0.01 : full - 7175) : full; // QLD home concession
+    if (!first) return home;
+    switch (state) {
+      case 'NSW': return v <= 800000 ? 0 : v < 1000000 ? C.stampDuty(state, 1000000, T) * (v - 800000) / 200000 : full;
+      case 'VIC': return v <= 600000 ? 0 : v <= 750000 ? full * (v - 600000) / 150000 : full;
+      case 'QLD': return newHome || v <= 700000 ? 0 : v < 800000 ? Math.max(0, home - 1735 * Math.min(10, 80 - Math.floor(v / 10000))) : home;
+      case 'WA': return v <= 600000 ? 0 : v <= 800000 ? Math.ceil((v - 600000) / 100) * 16.15 : full;
+      case 'SA': return newHome ? 0 : full;
+      case 'ACT': return 0;
     }
-    o.years = years; o.table = table;
-    o.totalRent = cumRent;
-    o.fvUpfront = o.upfront * Math.pow(1 + num(b.invReturn), years);
-    o.fvMonthly = cumFV;
-    o.rentBenefit = o.fvUpfront + o.fvMonthly - o.totalRent;
-    o.totalInterest = cumInt; o.totalMaint = cumMaint;
-    o.totalCost = num(b.price) + o.regAmt + cumInt + cumMaint;
-    o.propValue = num(b.price) * Math.pow(1 + num(b.growth), years);
-    o.buyBenefit = o.propValue - o.totalCost;
-    o.decision = o.rentBenefit > o.buyBenefit ? 'RENT' : 'BUY';
-    o.affordable = num(b.yieldPct) ? num(b.rent) * 12 / num(b.yieldPct) : 0;
+    return full; // TAS and NT: no first-home duty relief
+  };
+  // Rough lenders mortgage insurance, as a share of the loan
+  C.lmiRate = function (lvr) { return lvr <= 0.8 + 1e-9 ? 0 : lvr <= 0.85 + 1e-9 ? 0.012 : lvr <= 0.9 + 1e-9 ? 0.024 : 0.04; };
+
+  // Both people spend the same cash every month; whoever pays less for housing invests the difference.
+  // The winner is whoever has more at the end.
+  C.buyRent = function (b, T, growthOverride) {
+    var years = Math.max(1, Math.min(40, Math.round(num(b.period, 10)))), price = num(b.price), o = { years: years };
+    var g = growthOverride === undefined ? num(b.growth) : growthOverride, first = b.buyer === 'first';
+    o.dutyAuto = C.homeDuty(b.state, price, first, b.newHome, T); o.duty = pick(b.duty, o.dutyAuto);
+    o.deposit = price * num(b.depositPct); o.baseLoan = Math.max(0, price - o.deposit); o.lvr = price ? o.baseLoan / price : 0;
+    o.lmiAuto = first && b.scheme && num(b.depositPct) >= 0.05 - 1e-9 ? 0 : o.baseLoan * C.lmiRate(o.lvr); o.lmi = pick(b.lmi, o.lmiAuto);
+    o.loan = o.baseLoan + o.lmi;
+    o.upfront = o.deposit + o.duty + num(b.buyCosts) - num(b.grant);
+    var months = num(b.term, 30) * 12, r = num(b.rate) / 12; o.repay = C.pmt(r, months, o.loan);
+    o.running = num(b.council) + num(b.water) + num(b.insurance) + num(b.strata) + price * num(b.maintPct); o.runningM = o.running / 12;
+    o.rentM = num(b.rent) * 52 / 12; o.ownM = o.repay + o.runningM;
+    var ir = Math.pow(1 + num(b.invReturn), 1 / 12) - 1, bal = o.loan, renter = Math.max(0, o.upfront), buyer = Math.max(0, -o.upfront);
+    var t = { rent: 0, interest: 0, running: 0 }; o.rows = [];
+    for (var y = 1; y <= years; y++) {
+      var rent = o.rentM * Math.pow(1 + num(b.rentInc), y - 1), run = o.runningM * Math.pow(1 + num(b.costInc), y - 1), repaid = 0;
+      for (var m = 1; m <= 12; m++) {
+        var pay = 0;
+        if (bal > 0.005 && (y - 1) * 12 + m <= months) { var it = bal * r; pay = Math.min(o.repay, bal + it); bal -= pay - it; t.interest += it; }
+        repaid += pay; var gap = pay + run - rent;
+        renter = renter * (1 + ir) + Math.max(0, gap); buyer = buyer * (1 + ir) + Math.max(0, -gap);
+        t.rent += rent; t.running += run;
+      }
+      var value = price * Math.pow(1 + g, y), sell = value * num(b.sellPct);
+      o.rows.push({ y: y, value: value, loan: Math.max(0, bal), sell: sell, buy: value - sell - Math.max(0, bal) + buyer, rent: renter, buyerInv: buyer, rentM: rent, ownM: repaid / 12 + run });
+    }
+    var end = o.rows[years - 1]; o.end = end; o.totals = t; o.buy = end.buy; o.rent = end.rent; o.diff = end.buy - end.rent;
+    o.decision = o.diff >= 0 ? 'BUY' : 'RENT';
+    var from = null; for (var k = years - 1; k >= 0 && o.rows[k].buy >= o.rows[k].rent; k--) from = k + 1; o.from = from;
+    o.grossYield = price ? num(b.rent) * 52 / price : 0;
+    if (growthOverride === undefined) { // growth at which buying and renting tie
+      var lo = -0.2, hi = 0.3, f = function (x) { return C.buyRent(b, T, x).diff; };
+      if (price > 0 && f(lo) < 0 && f(hi) > 0) { for (var n = 0; n < 40; n++) { var mid = (lo + hi) / 2; if (f(mid) < 0) lo = mid; else hi = mid; } o.tie = (lo + hi) / 2; } else o.tie = null;
+    }
     return o;
   };
 })();
