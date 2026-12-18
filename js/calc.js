@@ -247,11 +247,15 @@
       var expected = num(p.rent) * daysFY / 7;
       var alerts = [];
       function due(x) { var dt = d(x); return dt && C.days(today, dt) <= warn; }
+      var rule = C.lossRule(p.owner, p.contractDate || p.purchaseDate, p.newBuild);
+      // settled after Budget night (or no date): the contract date could change which tax rules apply
+      var askContract = rule.code === 'ring' && !p.contractDate;
+      if (askContract) alerts.push('Add contract date');
       if (due(p.leaseEnds)) alerts.push('Lease due');
       if (due(p.insRenews)) alerts.push('Insurance due');
       if (myLoans.some(function (l) { return fin.loanCalc(l).alerts.length; })) alerts.push('Loan date due (see Finance)');
       else if (!myLoans.length && p.loanType === 'IO' && due(p.ioEnds)) alerts.push('IO period ending');
-      return { p: p, rule: C.lossRule(p.owner, p.contractDate || p.purchaseDate, p.newBuild), parties: C.parties(p.owner, s, p.share), kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
+      return { p: p, rule: rule, askContract: askContract, parties: C.parties(p.owner, s, p.share), kind: ot.scale, land: land, bal: bal, off: off, lvr: value ? bal / value : 0, equity: value - bal,
         usable: Math.max(0, value * 0.8 - bal), gy: value ? num(p.rent) * 52 / value : 0, rentM: rentM, intM: intYr / 12,
         holding: holding, holdingSource: holdingSource, ot: ot, group: p.owner + '|' + p.state,
         growth: num(p.price) ? value / num(p.price) - 1 : 0, rentRecv: rentRecv, rentExp: expected, gap: rentRecv - expected, alerts: alerts };
